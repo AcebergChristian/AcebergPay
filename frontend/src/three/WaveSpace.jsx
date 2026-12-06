@@ -4,7 +4,7 @@ import * as THREE from 'three';
 /* 空间：40 x 40 = 1600 块瓦片 = 1600 张唯一名片，一一对应零重复 */
 const COLS = 40, ROWS = 40, SPACING = 1.0, TILE = 0.96;
 const ATLAS = 40, CELL = 96, SEG = 8, MAXC = ATLAS * ATLAS;
-const WAVE_SPEED = 0.4;
+const WAVE_SPEED = 0.3;
 
 /* 不等大区域布局（比例），边界再做有机扰动 */
 const RL = [
@@ -35,33 +35,17 @@ const hash32 = (i) => {
   return (h ^ (h >>> 13)) >>> 0;
 };
 
-const RIPPLE_GLSL = `
-uniform vec3 uClick;
-float ripple(vec2 p, float t){
-  float dt = t - uClick.z;
-  if (dt < 0.0 || dt > 4.0) return 0.0;
-  float d = distance(p, uClick.xy);
-  return sin(d*0.9 - dt*4.0) * exp(-dt*1.1) * exp(-d*0.05) * 1.5;
-}`;
 const WAVE_GLSL = `
 uniform float uWaveT;
 float wave(vec2 p){
   return sin(p.x*0.32 + uWaveT*0.9)*1.15
        + cos(p.y*0.27 + uWaveT*0.62)*1.25
-       + sin((p.x+p.y)*0.14 + uWaveT*0.4)*0.9
-       + ripple(p, uWaveT / ${WAVE_SPEED});
+       + sin((p.x+p.y)*0.14 + uWaveT*0.4)*0.9;
 }`;
-const rippleJS = (x, z, t, ck) => {
-  const dt = t - ck.t0;
-  if (dt < 0 || dt > 4) return 0;
-  const d = Math.hypot(x - ck.x, z - ck.z);
-  return Math.sin(d * 0.9 - dt * 4) * Math.exp(-dt * 1.1) * Math.exp(-d * 0.05) * 1.5;
-};
-const waveJS = (x, z, wt, t, ck) =>
+const waveJS = (x, z, wt) =>
   Math.sin(x * 0.32 + wt * 0.9) * 1.15 +
   Math.cos(z * 0.27 + wt * 0.62) * 1.25 +
-  Math.sin((x + z) * 0.14 + wt * 0.4) * 0.9 +
-  rippleJS(x, z, t, ck);
+  Math.sin((x + z) * 0.14 + wt * 0.4) * 0.9;
 
 /* 平铺不旋转；hover 仅放大+微抬；匹配=金边呼吸+微抬，不罩白 */
 const VERT = `
@@ -70,13 +54,12 @@ attribute float aRand; attribute float aId; attribute float aRegion; attribute f
 uniform float uTime, uHover, uActive, uSpacing, uTile, uSearch;
 uniform vec2 uHalf, uFocus;
 varying vec2 vUv; varying float vShade, vDist, vHov, vMatch, vRand, vOwn, vSel;
-${RIPPLE_GLSL}
 ${WAVE_GLSL}
 void main(){
   vec2 p = (aGrid - uHalf) * uSpacing;
   float h = wave(p);
   float hov = 1.0 - step(0.5, abs(aId - uHover));
-  float lit = (uActive < -0.5 || abs(aRegion - uActive) < 0.5) ? 1.0 : 0.14;
+  float lit = (uActive < -0.5 || abs(aRegion - uActive) < 0.5) ? 1.0 : 0.20;
   float s = uTile * (1.0 + hov * 0.18 + aMatch * uSearch * 0.12);
   /* 正面朝上的平铺映射（避免背面 viewing 导致文字镜像） */
   vec3 world = vec3(p.x + position.x * s, h + hov * 0.5 + aMatch * uSearch * 0.6, p.y - position.y * s);
@@ -87,9 +70,9 @@ void main(){
   vSel = aSel;
   vRand = aRand;
   float fd = distance(p, uFocus);
-  float focus = 0.30 + 0.70 * exp(-fd * fd * 0.006);
+  float focus = 0.55 + 0.45 * exp(-fd * fd * 0.006);
   float reveal = smoothstep(aRand * 2.5, aRand * 2.5 + 1.0, uTime);
-  vShade = (0.85 + 0.25 * aRand) * lit * focus * reveal
+  vShade = (0.92 + 0.16 * aRand) * lit * focus * reveal
          * mix(1.0, 0.35, uSearch * (1.0 - aMatch));
   vec4 mv = modelViewMatrix * vec4(world, 1.0);
   vDist = -mv.z;
@@ -105,7 +88,7 @@ void main(){
   vec2 luv = fract(vUv * ${ATLAS}.0);
   float vEdge = min(min(luv.x, 1.0 - luv.x), min(luv.y, 1.0 - luv.y));
   float edge = smoothstep(0.0, 0.05, vEdge);
-  col *= vShade * (0.72 + 0.28 * edge);
+  col *= vShade * (0.88 + 0.12 * edge);
   col *= 1.0 + vHov * 0.22;
   float tw = 0.5 + 0.5 * sin(uTime * 2.2 + vRand * 6.2831);
   float m = vMatch * uSearch;
@@ -126,41 +109,40 @@ void main(){
 
 const trunc = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '');
 
-/* 标签 pills */
+/* 标签 pills：主题金描边圆角胶囊（飞书式） */
 function drawPills(ctx, names, x, y, align, S) {
-  ctx.font = `${S * 0.042}px "PingFang SC", sans-serif`;
-  const pads = S * 0.03, h = S * 0.075, gap = S * 0.025;
+  ctx.font = `${S * 0.045}px "PingFang SC", sans-serif`;
+  const pads = S * 0.035, h = S * 0.085, gap = S * 0.03;
   const ws = names.map(n => ctx.measureText(n).width + pads * 2);
   const total = ws.reduce((a, b) => a + b, 0) + gap * (names.length - 1);
   let cx = align === 'center' ? x - total / 2 : align === 'right' ? x - total : x;
   names.forEach((n, i) => {
-    ctx.strokeStyle = 'rgba(216,201,163,0.35)';
+    ctx.strokeStyle = 'rgba(216,201,163,0.55)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(cx + 0.5, y - h + 0.5, ws[i] - 1, h - 1);
-    ctx.fillStyle = 'rgba(255,255,255,0.52)';
+    ctx.beginPath(); ctx.roundRect(cx + 0.5, y - h + 0.5, ws[i] - 1, h - 1, h / 2 - 0.5); ctx.stroke();
+    ctx.fillStyle = 'rgba(216,201,163,0.85)';
     ctx.textAlign = 'left';
-    ctx.fillText(n, cx + pads, y - h * 0.28);
+    ctx.fillText(n, cx + pads, y - h * 0.30);
     cx += ws[i] + gap;
   });
 }
 
-/* 4 种版式：竖式居中 / 左图右文 / 右图左文 / 头横排+正文；头像+简介+标签 */
+/* 飞书式正常卡片：统一暗色实心纸面；4 种随机版式；头像与 drawer 同规则 */
 function drawCell(ctx, c, cx, cy, img) {
   const S = CELL;
-  const hue = c.hue ?? 200;
-  ctx.fillStyle = `hsl(${hue} 16% ${6 + (hash32(c.id) % 3)}%)`;
+  ctx.fillStyle = '#232730';
   ctx.fillRect(cx, cy, S, S);
-  ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
   ctx.lineWidth = 1;
-  ctx.strokeRect(cx + 3.5, cy + 3.5, S - 7, S - 7);
-  ctx.fillStyle = `hsl(${hue} 55% 60%)`;
-  ctx.beginPath(); ctx.arc(cx + S - 12, cy + 12, 2, 0, 7); ctx.fill();
+  ctx.strokeRect(cx + 0.5, cy + 0.5, S - 1, S - 1);
 
+  /* 版式：0 左图右文 / 1 右图左文 / 2 上下居中 / 3 上下左对齐 */
   const layout = hash32(c.id) % 4;
-  const A = [[0.50, 0.26, 0.15], [0.24, 0.30, 0.16], [0.76, 0.30, 0.16], [0.20, 0.22, 0.12]][layout];
-  const R = S * A[2];
+  const R = S * [0.145, 0.145, 0.14, 0.13][layout];
+  const A = [[0.27, 0.29], [0.73, 0.29], [0.5, 0.22], [0.24, 0.22]][layout];
   const ax = cx + A[0] * S, ay = cy + A[1] * S;
-
+  /* 头像与 drawer 一致：有图用真图，无图 hue 纯色底 + 衬线首字 */
+  const hue = c.hue ?? 200;
   ctx.save();
   ctx.beginPath(); ctx.arc(ax, ay, R, 0, 7); ctx.clip();
   if (img) {
@@ -171,55 +153,56 @@ function drawCell(ctx, c, cx, cy, img) {
     ctx.fillStyle = `hsl(${hue} 30% 24%)`;
     ctx.fillRect(ax - R, ay - R, R * 2, R * 2);
     ctx.fillStyle = `hsl(${hue} 45% 80%)`;
-    ctx.font = `600 ${R * 1.05}px "Songti SC", serif`;
+    ctx.font = `${R * 1.0}px "Songti SC", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText((c.name || '?')[0], ax, ay + R * 0.06);
     ctx.textBaseline = 'alphabetic';
   }
   ctx.restore();
-  ctx.strokeStyle = img ? 'rgba(216,201,163,0.40)' : `hsl(${hue} 35% 45% / 0.6)`;
-  ctx.beginPath(); ctx.arc(ax, ay, R, 0, 7); ctx.stroke();
 
-  const tags = (c.sub_tags || []).map(s => s.name).slice(0, layout === 3 ? 3 : 2);
-  const nameF = `600 ${S * 0.082}px "Songti SC", "Noto Serif SC", serif`;
-  const titleF = `${S * 0.05}px "PingFang SC", sans-serif`;
-  const bioF = `${S * 0.044}px "PingFang SC", sans-serif`;
+  /* 名字 + 头衔 */
+  const T = [
+    { x: 0.47, ny: 0.27, ty: 0.39, align: 'left', nn: 4, tn: 7 },
+    { x: 0.53, ny: 0.27, ty: 0.39, align: 'right', nn: 4, tn: 7 },
+    { x: 0.50, ny: 0.475, ty: 0.575, align: 'center', nn: 6, tn: 10 },
+    { x: 0.08, ny: 0.47, ty: 0.57, align: 'left', nn: 6, tn: 10 },
+  ][layout];
+  ctx.textAlign = T.align;
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.font = `600 ${S * 0.09}px "PingFang SC", sans-serif`;
+  ctx.fillText(trunc(c.name, T.nn), cx + T.x * S, cy + T.ny * S);
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.font = `${S * 0.055}px "PingFang SC", sans-serif`;
+  ctx.fillText(trunc(c.title, T.tn), cx + T.x * S, cy + T.ty * S);
 
-  if (layout === 0) {
-    ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255,255,255,0.93)'; ctx.font = nameF;
-    ctx.fillText(trunc(c.name, 6), cx + S * 0.5, cy + S * 0.52);
-    ctx.fillStyle = 'rgba(216,201,163,0.75)'; ctx.font = titleF;
-    ctx.fillText(trunc(c.title, 12), cx + S * 0.5, cy + S * 0.62);
-    ctx.fillStyle = 'rgba(255,255,255,0.40)'; ctx.font = bioF;
-    ctx.fillText(trunc(c.bio, 16), cx + S * 0.5, cy + S * 0.72);
-    if (tags.length) drawPills(ctx, tags, cx + S * 0.5, cy + S * 0.88, 'center', S);
-  } else if (layout === 1 || layout === 2) {
-    const left = layout === 1;
-    const tx = cx + S * (left ? 0.44 : 0.56);
-    ctx.textAlign = left ? 'left' : 'right';
-    ctx.fillStyle = 'rgba(255,255,255,0.93)'; ctx.font = nameF;
-    ctx.fillText(trunc(c.name, 5), tx, cy + S * 0.26);
-    ctx.fillStyle = 'rgba(216,201,163,0.75)'; ctx.font = titleF;
-    ctx.fillText(trunc(c.title, 8), tx, cy + S * 0.36);
-    ctx.fillStyle = 'rgba(255,255,255,0.40)'; ctx.font = bioF;
-    ctx.fillText(trunc(c.bio, 9), tx, cy + S * 0.46);
-    if (tags.length) drawPills(ctx, tags, cx + S * (left ? 0.10 : 0.90), cy + S * 0.78, left ? 'left' : 'right', S);
-  } else {
-    ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(255,255,255,0.93)'; ctx.font = nameF;
-    ctx.fillText(trunc(c.name, 6), cx + S * 0.36, cy + S * 0.20);
-    ctx.fillStyle = 'rgba(216,201,163,0.75)'; ctx.font = titleF;
-    ctx.fillText(trunc(c.title, 12), cx + S * 0.36, cy + S * 0.30);
-    ctx.fillStyle = 'rgba(255,255,255,0.42)'; ctx.font = bioF;
-    ctx.fillText(trunc(c.bio, 18), cx + S * 0.10, cy + S * 0.52);
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-    ctx.beginPath(); ctx.moveTo(cx + S * 0.10, cy + S * 0.60); ctx.lineTo(cx + S * 0.90, cy + S * 0.60); ctx.stroke();
-    if (tags.length) drawPills(ctx, tags, cx + S * 0.10, cy + S * 0.80, 'left', S);
+  /* 个性签名：浅灰圆角底框 */
+  const B = [
+    { y: 0.50, h: 0.17, ty: 0.61, align: 'left' },
+    { y: 0.50, h: 0.17, ty: 0.61, align: 'left' },
+    { y: 0.63, h: 0.16, ty: 0.735, align: 'center' },
+    { y: 0.63, h: 0.16, ty: 0.735, align: 'left' },
+  ][layout];
+  ctx.fillStyle = 'rgba(255,255,255,0.06)';
+  ctx.beginPath(); ctx.roundRect(cx + S * 0.08, cy + B.y * S, S * 0.84, B.h * S, 3); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.50)';
+  ctx.font = `${S * 0.05}px "PingFang SC", sans-serif`;
+  ctx.textAlign = B.align;
+  ctx.fillText(trunc(c.bio, 14), cx + (B.align === 'center' ? 0.5 : 0.12) * S, cy + B.ty * S);
+
+  /* 标签 pills */
+  const tags = (c.sub_tags || []).map(s => s.name).slice(0, 2);
+  if (tags.length) {
+    const P = [
+      { x: 0.08, y: 0.86, align: 'left' },
+      { x: 0.92, y: 0.86, align: 'right' },
+      { x: 0.50, y: 0.92, align: 'center' },
+      { x: 0.08, y: 0.92, align: 'left' },
+    ][layout];
+    drawPills(ctx, tags, cx + P.x * S, cy + P.y * S, P.align, S);
   }
 }
 
-/* 线上头像 → 同源代理 → blob */
+/* 线上头像 → 同源代理 → blob（与 drawer 展示同一张图） */
 async function loadAvatar(url) {
   if (!url) return null;
   try {
@@ -411,6 +394,9 @@ export default function WaveSpace({ cards, regions, edges = [], activeRegion = -
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 4;
 
+    /* 图集：先同步画全量首字版（无空瓦片），再后台渐进升级真头像 */
+    poolCards.forEach((c, i) => drawCell(ctx, c, (i % ATLAS) * CELL, Math.floor(i / ATLAS) * CELL, null));
+    texture.needsUpdate = true;
     const drawBatch = async (from, to) => {
       await Promise.all(poolCards.slice(from, to).map(async (c, k) => {
         const i = from + k;
@@ -420,9 +406,6 @@ export default function WaveSpace({ cards, regions, edges = [], activeRegion = -
       }));
       texture.needsUpdate = true;
     };
-    /* 先同步画全量文字版图集（无空瓦片），再后台渐进升级线上头像 */
-    poolCards.forEach((c, i) => drawCell(ctx, c, (i % ATLAS) * CELL, Math.floor(i / ATLAS) * CELL, null));
-    texture.needsUpdate = true;
     const loadAtlas = async () => {
       if (disposed) return;
       cbRef.current.onReady?.();
@@ -464,7 +447,6 @@ export default function WaveSpace({ cards, regions, edges = [], activeRegion = -
         uSpacing: { value: SPACING }, uTile: { value: TILE },
         uHalf: { value: new THREE.Vector2((COLS - 1) / 2, (ROWS - 1) / 2) },
         uFocus: { value: new THREE.Vector2(0, -6) },
-        uClick: { value: new THREE.Vector3(0, 0, -10) },
         uFogNear: { value: 22 }, uFogFar: { value: 55 },
       },
     });
@@ -475,9 +457,7 @@ export default function WaveSpace({ cards, regions, edges = [], activeRegion = -
     /* ---- 相机：左键旋转 / 右键平移 / 松开即静止 ---- */
     const ctl = { az: 0, el: 0.55, dist: 30, azT: 0, elT: 0.55, distT: 30 };
     const target = new THREE.Vector3(0, 0, -6);
-    const click = { x: 0, z: 0, t0: -10 };
     let dragging = false, dragBtn = 0, moved = 0, lx = 0, ly = 0, hover = -1, lastT = 0;
-    const lastHit = new THREE.Vector3();
     const ray = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -490,10 +470,9 @@ export default function WaveSpace({ cards, regions, edges = [], activeRegion = -
       plane.constant = 0;
       if (!ray.ray.intersectPlane(plane, hit)) return -1;
       for (let k = 0; k < 2; k++) {
-        plane.constant = -waveJS(hit.x, hit.z, lastT * WAVE_SPEED, lastT, click);
+        plane.constant = -waveJS(hit.x, hit.z, lastT * WAVE_SPEED);
         if (!ray.ray.intersectPlane(plane, hit)) return -1;
       }
-      lastHit.copy(hit);
       const col = Math.round(hit.x / SPACING + (COLS - 1) / 2);
       const row = Math.round(hit.z / SPACING + (ROWS - 1) / 2);
       if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return -1;
@@ -537,8 +516,6 @@ export default function WaveSpace({ cards, regions, edges = [], activeRegion = -
       if (e.target !== el || e.button !== 0 || btn !== 0) return; // 右键/双指不选中
       if (!wasDrag) {
         const id = pickAt(e.clientX, e.clientY);
-        click.x = lastHit.x; click.z = lastHit.z; click.t0 = lastT;
-        mat.uniforms.uClick.value.set(click.x, click.z, click.t0);
         cbRef.current.onPick?.(id >= 0 ? instCard[id] : null, id, { x: e.clientX, y: e.clientY });
       }
     };
@@ -612,9 +589,16 @@ export default function WaveSpace({ cards, regions, edges = [], activeRegion = -
         if (selRep !== undefined) {
           aSel[selRep] = 1;
           if (!twList.includes(selRep) && twList.length < MAXC) twList.push(selRep);
-          /* 运镜：抬起 → 飞过去 → 落下 */
-          const [tx, tz] = gridOf(selRep);
-          tween = { t0: t, dur: 1.7, fromT: target.clone(), fromEl: ctl.el, fromDist: ctl.dist, toX: tx, toZ: tz };
+          /* 仅关联人/搜索命中才运镜；抬升幅度随距离自适应，低机位近目标不跳 */
+          if (foc.fly) {
+            const [tx, tz] = gridOf(selRep);
+            const travel = Math.hypot(tx - target.x, tz - target.z);
+            if (!(travel < 1.5 && ctl.dist < 20)) {
+              const apexEl = Math.max(ctl.el, Math.min(0.95, 0.52 + travel * 0.012));
+              const apexDist = THREE.MathUtils.clamp(Math.max(ctl.dist, 16 + travel * 0.9), 16, 46);
+              tween = { t0: t, dur: 1.7, fromT: target.clone(), fromEl: ctl.el, fromDist: ctl.dist, apexEl, apexDist, toX: tx, toZ: tz };
+            }
+          }
         }
         matchAttr.needsUpdate = true;
         ownAttr.needsUpdate = true;
@@ -624,7 +608,7 @@ export default function WaveSpace({ cards, regions, edges = [], activeRegion = -
       /* 光柱随波 */
       if (selRep !== undefined) {
         const [bx, bz] = gridOf(selRep);
-        const by = waveJS(bx, bz, wt, t, click);
+        const by = waveJS(bx, bz, wt);
         beamPos[0] = bx; beamPos[1] = by + 0.3; beamPos[2] = bz;
         beamPos[3] = bx; beamPos[4] = by + 7.5; beamPos[5] = bz;
         beamGeo.attributes.position.needsUpdate = true;
@@ -633,7 +617,7 @@ export default function WaveSpace({ cards, regions, edges = [], activeRegion = -
       for (let k = 0; k < twList.length; k++) {
         const [x, z] = gridOf(twList[k]);
         twPos[k * 3] = x;
-        twPos[k * 3 + 1] = waveJS(x, z, wt, t, click) + 1.6;
+        twPos[k * 3 + 1] = waveJS(x, z, wt) + 1.6;
         twPos[k * 3 + 2] = z;
       }
       if (twList.length) twGeo.attributes.position.needsUpdate = true;
@@ -655,7 +639,7 @@ export default function WaveSpace({ cards, regions, edges = [], activeRegion = -
           }
           continue;
         }
-        const ya = waveJS(ax, az, wt, t, click) + 0.5, yb = waveJS(bx, bz, wt, t, click) + 0.5;
+        const ya = waveJS(ax, az, wt) + 0.5, yb = waveJS(bx, bz, wt) + 0.5;
         const lift = Math.min(2.6, Math.hypot(bx - ax, bz - az) * 0.12);
         for (let s = 0; s < SEG; s++) {
           const t0 = s / SEG, t1 = (s + 1) / SEG;
@@ -681,13 +665,13 @@ export default function WaveSpace({ cards, regions, edges = [], activeRegion = -
         let el, dist, k;
         if (p < 0.5) {
           const q = ez(p / 0.5);
-          el = tween.fromEl + (0.95 - tween.fromEl) * q;
-          dist = tween.fromDist + (46 - tween.fromDist) * q;
+          el = tween.fromEl + (tween.apexEl - tween.fromEl) * q;
+          dist = tween.fromDist + (tween.apexDist - tween.fromDist) * q;
           k = q * 0.7;
         } else {
           const q = ez((p - 0.5) / 0.5);
-          el = 0.95 + (0.52 - 0.95) * q;
-          dist = 46 + (16 - 46) * q;
+          el = tween.apexEl + (0.52 - tween.apexEl) * q;
+          dist = tween.apexDist + (16 - tween.apexDist) * q;
           k = 0.7 + 0.3 * q;
         }
         target.x = tween.fromT.x + (tween.toX - tween.fromT.x) * k;
@@ -711,7 +695,7 @@ export default function WaveSpace({ cards, regions, edges = [], activeRegion = -
         const b = RL[ri] || RL[0];
         const px = ((b.c0 + b.c1) / 2 - COLS / 2) * SPACING;
         const pz = ((b.r0 + b.r1) / 2 - ROWS / 2) * SPACING;
-        proj.set(px, waveJS(px, pz, wt, t, click) + 2.6, pz).project(camera);
+        proj.set(px, waveJS(px, pz, wt) + 2.6, pz).project(camera);
         const behind = proj.z > 1;
         const x = (proj.x * 0.5 + 0.5) * w, y = (-proj.y * 0.5 + 0.5) * h;
         const d = camera.position.distanceTo(new THREE.Vector3(px, 0, pz));

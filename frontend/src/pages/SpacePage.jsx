@@ -54,7 +54,7 @@ export default function SpacePage({ onPick, onRegion, activeRegion, setActiveReg
           searchActive={!!query}
           ownId={user?.id ?? null}
           focus={focus}
-          onPick={(c, id, meta) => onPick(c, meta)}
+          onPick={(c, id, meta) => onPick(c, meta, !!(c && matchIds?.has(c.id)))}
           onRegion={onRegion}
           onReady={() => setReady(true)}
         />

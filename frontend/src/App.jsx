@@ -12,9 +12,9 @@ export default function App() {
   const nav = useNavigate();
   const loc = useLocation();
   const [authOpen, setAuthOpen] = useState(false);
-  const [card, setCard] = useState(null); // { id, flyFrom }
+  const [card, setCard] = useState(null); // { id, flyFrom, fly }
   const [focusN, setFocusN] = useState(0);
-  const openCard = (id, flyFrom) => { setCard({ id, flyFrom }); setFocusN(n => n + 1); };
+  const openCard = (id, flyFrom, fly = false) => { setCard({ id, flyFrom, fly }); setFocusN(n => n + 1); };
   const [activeRegion, setActiveRegion] = useState(-1);
   const [suck, setSuck] = useState(null); // 'in' | 'out'
   const pendingRef = useRef(null);
@@ -50,8 +50,8 @@ export default function App() {
     else { pendingRef.current = fn; setAuthOpen(true); }
   };
 
-  const onPick = (picked, meta) => requireAuth(() => {
-    if (picked) openCard(picked.id, meta || null);
+  const onPick = (picked, meta, fly) => requireAuth(() => {
+    if (picked) openCard(picked.id, meta || null, !!fly);
   });
 
   const onRegion = (ri) => requireAuth(() => {
@@ -74,7 +74,7 @@ export default function App() {
               onRegion={onRegion}
               activeRegion={activeRegion}
               setActiveRegion={setActiveRegion}
-              focus={card ? { id: card.id, n: focusN } : null}
+              focus={card ? { id: card.id, n: focusN, fly: card.fly } : null}
             />
           } />
           <Route path="/me" element={
@@ -110,7 +110,7 @@ export default function App() {
           id={card.id}
           flyFrom={card.flyFrom}
           onClose={() => setCard(null)}
-          onNavigate={(id) => openCard(id, null)}
+          onNavigate={(id) => openCard(id, null, true)}
           onEditMe={() => { setCard(null); suckTo('/me'); }}
         />
       )}
