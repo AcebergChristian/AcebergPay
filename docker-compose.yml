@@ -1,0 +1,51 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: tidal-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: tidal_root
+      MYSQL_DATABASE: tidal
+      MYSQL_USER: tidal
+      MYSQL_PASSWORD: tidal_pass
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-utidal", "-ptidal_pass"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    container_name: tidal-backend
+    environment:
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USER: tidal
+      DB_PASSWORD: tidal_pass
+      DB_NAME: tidal
+      JWT_SECRET: tidal-change-me-in-prod
+      PORT: 3001
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "3001:3001"
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    container_name: tidal-frontend
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
